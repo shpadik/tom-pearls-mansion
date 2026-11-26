@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+    <title>Tom Pearl's Mansion</title>
+    <meta name="description" content="A co-op horror escape in Tom Pearl's mansion. Find your way out before he finds you." />
+    <meta name="theme-color" content="#0b0510" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Spline+Sans+Mono:wght@300;400;600&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0510'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23c77dff'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="Mansion view"></canvas>
+      <div class="vignette" id="vignette" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+
+      <!-- ── title ─────────────────────────────────────────────── -->
+      <section class="screen screen--title" id="title">
+        <header class="title-top">
+          <span class="rec"><i></i>rec</span>
+          <span class="timecode" id="titleTime">00:00:00</span>
+        </header>
+
+        <div class="title-main">
+          <h1 class="logo">
+            <span class="logo__top">Tom Pearl's</span>
+            <span class="logo__bottom">Mansion</span>
+          </h1>
+          <p class="tagline">A co-op escape. Bring friends. Bring a torch.</p>
+
+          <div class="title-actions">
+            <button class="btn btn--primary" id="playBtn" type="button">
+              <span>Enter the mansion</span>
+              <small>alone</small>
+            </button>
+            <form class="join" id="joinForm" autocomplete="off">
+              <label class="join__label" for="roomCode">or join a room</label>
+              <div class="join__row">
+                <input
+                  class="join__input"
+                  id="roomCode"
+                  name="room"
+                  inputmode="text"
+                  maxlength="4"
+                  placeholder="CODE"
+                  aria-label="Room code"
+                />
+                <input
+                  class="join__input join__input--name"
+                  id="playerName"
+                  name="name"
+                  maxlength="12"
+                  placeholder="NAME"
+                  aria-label="Your name"
+                />
+                <button class="btn btn--ghost" id="joinBtn" type="submit">Join</button>
+              </div>
+            </form>
+          </div>
+
+                      <p class="fineprint" id="roomLine">
+              Rooms are live — share a code and the house gets crowded.
+            </p>
+        </div>
+
+        <footer class="title-foot">
+          <div class="keys">
+            <span><kbd>WASD</kbd> move</span>
+            <span><kbd>Shift</kbd> run</span>
+            <span><kbd>C</kbd> crouch</span>
+            <span><kbd>E</kbd> use / hide</span>
+            <span><kbd>Enter</kbd> chat</span>
+            <span><kbd>Esc</kbd> pause</span>
+          </div>
+          <p class="credit">Built for friends. Not affiliated with anyone.</p>
+        </footer>
+      </section>
+
+      <!-- ── in game ───────────────────────────────────────────── -->
+      <section class="hud hidden" id="hud" aria-live="polite">
+        <div class="hud__top">
+          <div class="where">
+            <span class="where__room" id="roomName">foyer</span>
+            <span class="where__act" id="actName"></span>
+            <span class="where__code" id="roomCodeHud"></span>
+          </div>
+          <p class="objective" id="objective">Find a way into the cellar.</p>
+          <ul class="roster" id="roster"></ul>
+        </div>
+
+        <canvas class="minimap" id="minimap" width="320" height="320" aria-label="Mansion map"></canvas>
+
+        <div class="chat" id="chat">
+          <ul class="chat__log" id="chatLog"></ul>
+          <form class="chat__form hidden" id="chatForm" autocomplete="off">
+            <input
+              class="chat__input"
+              id="chatInput"
+              maxlength="140"
+              placeholder="say something to the room"
+              aria-label="Chat message"
+            />
+          </form>
+          <p class="chat__hint hidden" id="chatHint"><kbd>Enter</kbd>talk</p>
+        </div>
+
+        <div class="hud__crosshair" id="crosshair" aria-hidden="true"></div>
+
+        <div class="hud__prompt hidden" id="prompt">
+          <kbd>E</kbd><span id="promptText">Look around</span>
+        </div>
+
+        <div class="hud__bottom">
+          <div class="stamina" id="staminaWrap">
+            <span class="stamina__label">breath</span>
+            <div class="stamina__track"><div class="stamina__fill" id="staminaFill"></div></div>
+          </div>
+          <div class="carry" id="carry"></div>
+        </div>
+
+        <div class="subtitles" id="subtitles" aria-live="assertive"></div>
+      </section>
+
+      <!-- ── states ────────────────────────────────────────────── -->
+      <section class="screen screen--caught hidden" id="caught">
+        <div class="caught__inner">
+          <p class="caught__kicker">he found you</p>
+          <h2 class="caught__title">The mansion keeps<br />what it catches.</h2>
+          <p class="caught__copy" id="caughtCopy">Somewhere above you, a door closes.</p>
+          <button class="btn btn--primary" id="retryBtn" type="button">Try again</button>
+          <button class="btn btn--quiet" id="caughtTitleBtn" type="button">Back to the title</button>
+        </div>
+      </section>
+
+      <section class="screen screen--escaped hidden" id="escaped">
+        <div class="escaped__inner">
+          <p class="escaped__kicker" id="endKicker">you got out</p>
+          <h2 class="escaped__title" id="endTitle">Dawn, and a gate that opened.</h2>
+          <p class="escaped__copy" id="endCopy"></p>
+          <p class="escaped__stats" id="endStats"></p>
+          <button class="btn btn--primary" id="againBtn" type="button">Go back in</button>
+          <button class="btn btn--quiet" id="endTitleBtn" type="button">Back to the title</button>
+        </div>
+      </section>
+
+      <section class="screen screen--pause hidden" id="pause">
+        <div class="pause__inner">
+          <h2 class="pause__title">Paused</h2>
+          <p class="pause__copy">Click resume to lock the mouse again.</p>
+          <button class="btn btn--primary" id="resumeBtn" type="button">Resume</button>
+          <button class="btn btn--quiet" id="quitBtn" type="button">Leave the mansion</button>
+        </div>
+      </section>
+
+      <!-- ── touch ─────────────────────────────────────────────── -->
+      <div class="touch hidden" id="touch" aria-hidden="true">
+        <div class="stick" id="stickMove"><div class="stick__nub" id="stickMoveNub"></div></div>
+        <div class="stick stick--look" id="stickLook"><div class="stick__nub" id="stickLookNub"></div></div>
+        <div class="touch__buttons">
+          <button class="tbtn tbtn--run" data-action="run" type="button">run</button>
+          <button class="tbtn tbtn--crouch" data-action="crouch" type="button">crouch</button>
+          <button class="tbtn tbtn--use" data-action="use" type="button">use</button>
+          <button class="tbtn tbtn--chat" data-action="chat" type="button">chat</button>
+        </div>
+      </div>
+
+      <!-- ── boot ──────────────────────────────────────────────── -->
+      <div class="boot" id="boot">
+        <p class="boot__label">loading the house</p>
+        <div class="boot__bar"><div class="boot__fill" id="bootFill"></div></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+# Render blueprint for a permanent public URL.
+#
+# One Node service serves both the built game (dist/) and the co-op relay on the
+# same origin and port, which is exactly what server/rooms.mjs already does.
+# Render provides PORT; the relay reads it.
+#
+# Deploy: push this repo to GitHub, then in Render: New > Blueprint > pick the
+# repo. Nothing else to configure.
+services:
+  - type: web
+    name: tom-pearls-mansion
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: node server/rooms.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

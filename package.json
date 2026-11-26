@@ -1,0 +1,29 @@
+{
+  "name": "tom-pearls-mansion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A co-op 3D horror escape game set in Tom Pearl's mansion.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "server": "node server/rooms.mjs",
+    "dev:coop": "node server/rooms.mjs & vite --host 0.0.0.0 --port 3000",
+    "serve": "npm run build && node server/rooms.mjs",
+    "online": "npm run build && (node server/rooms.mjs & ./bin/cloudflared tunnel --url http://localhost:3001)",
+    "tunnel": "./bin/cloudflared tunnel --url http://localhost:3001",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.182.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.182.0",
+    "agent-browser": "^0.45.0",
+    "puppeteer-core": "^25.19.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.2"
+  }
+}
