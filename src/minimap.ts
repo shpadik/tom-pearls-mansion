@@ -27,7 +27,8 @@ interface Cell {
 
 export class Minimap {
   private ctx: CanvasRenderingContext2D;
-  private cells: Cell[] = [];
+  /** the plan itself never changes, so it is painted once into this layer */
+  private base: HTMLCanvasElement;
   private minX = 0;
   private minZ = 0;
   private offsetX = 0;
@@ -39,8 +40,6 @@ export class Minimap {
     private canvas: HTMLCanvasElement,
     mansion: Mansion
   ) {
-    this.ctx = canvas.getContext("2d")!;
-
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -62,23 +61,40 @@ export class Minimap {
     this.info.planH = h;
     this.info.tiles = mansion.floors.size;
 
+    const cells: Cell[] = [];
     for (const k of mansion.floors) {
       const [x, z] = k.split(",").map(Number);
-      const space = mansion.spaceOf.get(k);
-      this.cells.push({
+      cells.push({
         x: (x - minX) * CELL,
         y: (z - minZ) * CELL,
-        fill: brighten(space?.tint ?? 0x2a1a33, 10),
+        fill: brighten(mansion.spaceOf.get(k)?.tint ?? 0x2a1a33, 10),
         blocked: mansion.blockedTiles.has(k),
       });
     }
 
     // the canvas is square; centre the plan inside it
-    this.canvas.width = Math.max(w, h) + CELL * 2;
-    this.canvas.height = this.canvas.width;
+    const size = Math.max(w, h) + CELL * 2;
+    this.canvas.width = size;
+    this.canvas.height = size;
     this.ctx = canvas.getContext("2d")!;
-    this.offsetX = (this.canvas.width - w) / 2;
-    this.offsetY = (this.canvas.height - h) / 2;
+    this.offsetX = (size - w) / 2;
+    this.offsetY = (size - h) / 2;
+
+    this.base = document.createElement("canvas");
+    this.base.width = size;
+    this.base.height = size;
+    const base = this.base.getContext("2d")!;
+    for (const cell of cells) {
+      base.fillStyle = cell.fill;
+      base.fillRect(this.offsetX + cell.x, this.offsetY + cell.y, CELL, CELL);
+    }
+    base.fillStyle = "rgba(6, 2, 10, 0.42)";
+    for (const cell of cells) {
+      if (cell.blocked) base.fillRect(this.offsetX + cell.x, this.offsetY + cell.y, CELL, CELL);
+    }
+    base.strokeStyle = "rgba(199, 125, 255, 0.35)";
+    base.lineWidth = 1;
+    base.strokeRect(this.offsetX + 0.5, this.offsetY + 0.5, w - 1, h - 1);
   }
 
   private tx(x: number) {
@@ -100,20 +116,7 @@ export class Minimap {
     const ctx = this.ctx;
     this.info.draws++;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-
-    for (const cell of this.cells) {
-      ctx.fillStyle = cell.fill;
-      ctx.fillRect(this.offsetX + cell.x, this.offsetY + cell.y, CELL, CELL);
-    }
-    ctx.fillStyle = "rgba(6, 2, 10, 0.42)";
-    for (const cell of this.cells) {
-      if (cell.blocked) ctx.fillRect(this.offsetX + cell.x, this.offsetY + cell.y, CELL, CELL);
-    }
-
-    // a soft edge so the plan reads against the dark
-    ctx.strokeStyle = "rgba(199, 125, 255, 0.35)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(this.offsetX + 0.5, this.offsetY + 0.5, this.info.planW - 1, this.info.planH - 1);
+    ctx.drawImage(this.base, 0, 0);
 
     // the fuse box, then the front door
     ctx.fillStyle = "rgba(255, 214, 140, 0.9)";

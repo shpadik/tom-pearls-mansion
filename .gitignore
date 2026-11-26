@@ -3,3 +3,9 @@ dist
 bin/cloudflared
 *.log
 .DS_Store
+
+# agent tooling, not part of the game
+.agents/
+.claude/
+agent/
+skills-lock.json

@@ -185,6 +185,10 @@ interface Box {
   maxZ: number;
 }
 
+/** Broadphase cell size in metres. Everything that blocks is filed by cell. */
+const CELL = 4;
+const cellKey = (cx: number, cz: number) => (cx + 256) * 1024 + (cz + 256);
+
 const key = (x: number, z: number) => `${x},${z}`;
 export const worldX = (tx: number) => (tx + 0.5) * TILE;
 export const worldZ = (tz: number) => (tz + 0.5) * TILE;
@@ -204,11 +208,14 @@ export class Mansion {
   readonly exitPos = new THREE.Vector2(worldX(19), 25.4);
   readonly playerSpawn = new THREE.Vector2(worldX(19), worldZ(23));
   readonly pearlSpawn = new THREE.Vector2(worldX(15), worldZ(10));
-  readonly lights: { x: number; z: number; color: number; power: number }[] = [];
   readonly interactables: Interactable[] = [];
 
   private wallMesh!: THREE.InstancedMesh;
   private floorMesh!: THREE.InstancedMesh;
+  /** broadphase: grid cell → the boxes overlapping it */
+  private grid = new Map<number, Box[]>();
+  private walkable: [number, number][] = [];
+  private spaceTiles = new Map<string, [number, number][]>();
 
   build(): THREE.Group {
     this.carve();
@@ -218,6 +225,7 @@ export class Mansion {
     this.buildDoors();
     this.buildLights();
     this.collectInteractables();
+    this.indexWalkable();
     return this.group;
   }
 
@@ -305,7 +313,7 @@ export class Mansion {
       const v = 0.82 + ((i * 37) % 11) * 0.02;
       color.setHex(0x3a2347).multiplyScalar(v);
       this.wallMesh.setColorAt(i, color);
-      this.boxes.push({
+      this.addBox({
         minX: s.x - s.w / 2,
         maxX: s.x + s.w / 2,
         minZ: s.z - s.d / 2,
@@ -483,7 +491,28 @@ export class Mansion {
   }
 
   private addCollider(x: number, z: number, w: number, d: number) {
-    this.boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+    this.addBox({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+  }
+
+  /** File a collider by the grid cells it touches, so lookups stay local. */
+  private addBox(b: Box) {
+    this.boxes.push(b);
+    const cx0 = Math.floor(b.minX / CELL);
+    const cx1 = Math.floor(b.maxX / CELL);
+    const cz0 = Math.floor(b.minZ / CELL);
+    const cz1 = Math.floor(b.maxZ / CELL);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const k = cellKey(cx, cz);
+        const list = this.grid.get(k);
+        if (list) list.push(b);
+        else this.grid.set(k, [b]);
+      }
+    }
+  }
+
+  private boxesAt(x: number, z: number) {
+    return this.grid.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
   }
 
   // ── doors at every neck ───────────────────────────────────────
@@ -529,33 +558,31 @@ export class Mansion {
   }
 
   // ── light fixtures ────────────────────────────────────────────
+  // Every point light costs a per-fragment loop in the forward renderer, so
+  // the house keeps a handful of dim ones and leaves the rest to the torch.
   private buildLights() {
     const spots: [number, number, number, number][] = [
       [15.5, 5, 0x8a4fd0, 34], // grand hall
       [15, 10, 0x6f3aa8, 22], // north hall
-      [4, 4, 0x7b2cbf, 18], // library
-      [10, 22, 0x8a4fd0, 18], // dining
       [19, 23, 0x9a6ad8, 20], // foyer
-      [26, 23, 0x5b2a80, 16], // cellar
-      [11.5, 14.5, 0x6f3aa8, 14], // bathroom
+      [8, 19.5, 0x6f3aa8, 13], // south hall
+      [10, 22, 0x8a4fd0, 18], // dining
       [19.5, 15, 0x7b2cbf, 16], // kitchen
       [4.5, 15, 0x8a4fd0, 14], // bedroom
-      [4, 23, 0x6f3aa8, 13], // study
-      [8, 19.5, 0x6f3aa8, 13], // south hall
-      [24.5, 4, 0x5f9a80, 14], // conservatory
+      [26, 23, 0x5b2a80, 16], // cellar
     ];
-    for (const [tx, tz, color, power] of spots) {
+    const bulbGeo = new THREE.SphereGeometry(0.11, 6, 5);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xe6ccff });
+    const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, spots.length);
+    const m = new THREE.Matrix4();
+    spots.forEach(([tx, tz, color, power], i) => {
       const light = new THREE.PointLight(color, power, 19, 2);
       light.position.set(worldX(tx), WALL_H - 0.5, worldZ(tz));
       this.group.add(light);
-      const bulb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 6, 5),
-        new THREE.MeshBasicMaterial({ color: 0xe6ccff })
-      );
-      bulb.position.copy(light.position);
-      this.group.add(bulb);
-      this.lights.push({ x: tx, z: tz, color, power });
-    }
+      bulbs.setMatrixAt(i, m.makeTranslation(light.position.x, light.position.y, light.position.z));
+    });
+    bulbs.instanceMatrix.needsUpdate = true;
+    this.group.add(bulbs);
   }
 
   private collectInteractables() {
@@ -609,87 +636,122 @@ export class Mansion {
 
   /** Push a circle out of every wall and prop it overlaps. */
   resolve(pos: THREE.Vector3, radius: number) {
+    const r2 = radius * radius;
     for (let pass = 0; pass < 2; pass++) {
-      for (const b of this.boxes) {
-        const cx = THREE.MathUtils.clamp(pos.x, b.minX, b.maxX);
-        const cz = THREE.MathUtils.clamp(pos.z, b.minZ, b.maxZ);
-        const dx = pos.x - cx;
-        const dz = pos.z - cz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= radius * radius) continue;
-        if (d2 > 1e-6) {
-          const d = Math.sqrt(d2);
-          pos.x = cx + (dx / d) * radius;
-          pos.z = cz + (dz / d) * radius;
-        } else {
-          // centre inside the box: eject on the shallowest face
-          const left = Math.abs(pos.x - b.minX);
-          const right = Math.abs(b.maxX - pos.x);
-          const near = Math.abs(pos.z - b.minZ);
-          const far = Math.abs(b.maxZ - pos.z);
-          const m = Math.min(left, right, near, far);
-          if (m === left) pos.x = b.minX - radius;
-          else if (m === right) pos.x = b.maxX + radius;
-          else if (m === near) pos.z = b.minZ - radius;
-          else pos.z = b.maxZ + radius;
+      const cx = Math.floor(pos.x / CELL);
+      const cz = Math.floor(pos.z / CELL);
+      let hit = false;
+      // a circle this small can only touch boxes filed in this cell or beside
+      // it; duplicate boxes across cells are harmless, the second push is a no-op
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const boxes = this.grid.get(cellKey(cx + ox, cz + oz));
+          if (!boxes) continue;
+          for (const b of boxes) {
+            const bx = THREE.MathUtils.clamp(pos.x, b.minX, b.maxX);
+            const bz = THREE.MathUtils.clamp(pos.z, b.minZ, b.maxZ);
+            const dx = pos.x - bx;
+            const dz = pos.z - bz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 >= r2) continue;
+            hit = true;
+            if (d2 > 1e-6) {
+              const d = Math.sqrt(d2);
+              pos.x = bx + (dx / d) * radius;
+              pos.z = bz + (dz / d) * radius;
+            } else {
+              // centre inside the box: eject on the shallowest face
+              const left = Math.abs(pos.x - b.minX);
+              const right = Math.abs(b.maxX - pos.x);
+              const near = Math.abs(pos.z - b.minZ);
+              const far = Math.abs(b.maxZ - pos.z);
+              const m = Math.min(left, right, near, far);
+              if (m === left) pos.x = b.minX - radius;
+              else if (m === right) pos.x = b.maxX + radius;
+              else if (m === near) pos.z = b.minZ - radius;
+              else pos.z = b.maxZ + radius;
+            }
+          }
         }
       }
+      if (!hit) return;
     }
   }
 
   /** Line of sight between two world points, blocked by wall boxes. */
   lineOfSight(ax: number, az: number, bx: number, bz: number) {
-    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.45);
+    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25);
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const x = ax + (bx - ax) * t;
       const z = az + (bz - az) * t;
-      for (const b of this.boxes) {
+      const boxes = this.boxesAt(x, z);
+      if (!boxes) continue;
+      for (const b of boxes) {
         if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return false;
       }
     }
     return true;
   }
 
-  /** A* over the tile grid. Returns world-space waypoints. */
+  /** A* over the tile grid, on a flat id array and a binary heap. */
   findPath(fromX: number, fromZ: number, toX: number, toZ: number): THREE.Vector2[] {
     const sx = toTile(fromX);
     const sz = toTile(fromZ);
     const tx = toTile(toX);
     const tz = toTile(toZ);
-    const start = key(sx, sz);
-    const goal = key(tx, tz);
-    if (!this.floors.has(goal)) return [];
+    if (!this.floors.has(key(tx, tz))) return [];
 
-    const open: string[] = [start];
-    const cameFrom = new Map<string, string>();
-    const gScore = new Map<string, number>([[start, 0]]);
-    const fScore = new Map<string, number>([[start, Math.hypot(tx - sx, tz - sz)]]);
-    const heap = new Set(open);
-    let guard = 0;
+    const N = 64 * 32;
+    const id = (x: number, z: number) => (z << 6) | x;
+    const start = id(sx, sz);
+    const goal = id(tx, tz);
+    const g = new Float32Array(N).fill(Infinity);
+    const f = new Float32Array(N).fill(Infinity);
+    const came = new Int32Array(N).fill(-1);
+    const closed = new Uint8Array(N);
+    const heap: number[] = [start];
+    g[start] = 0;
+    f[start] = Math.abs(tx - sx) + Math.abs(tz - sz);
 
-    while (heap.size && guard++ < 6000) {
-      let current = "";
-      let best = Infinity;
-      for (const k of heap) {
-        const f = fScore.get(k) ?? Infinity;
-        if (f < best) {
-          best = f;
-          current = k;
-        }
+    // binary heap ordered by f; no string keys, no linear scans
+    const up = (i: number) => {
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (f[heap[parent]] <= f[heap[i]]) break;
+        [heap[parent], heap[i]] = [heap[i], heap[parent]];
+        i = parent;
       }
+    };
+    const down = (i: number) => {
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let best = i;
+        if (l < heap.length && f[heap[l]] < f[heap[best]]) best = l;
+        if (r < heap.length && f[heap[r]] < f[heap[best]]) best = r;
+        if (best === i) return;
+        [heap[best], heap[i]] = [heap[i], heap[best]];
+        i = best;
+      }
+    };
+
+    while (heap.length) {
+      const current = heap[0];
+      heap[0] = heap[heap.length - 1];
+      heap.pop();
+      down(0);
       if (current === goal) {
         const path: THREE.Vector2[] = [];
-        let cur: string | undefined = current;
-        while (cur) {
-          const [x, z] = cur.split(",").map(Number);
-          path.push(new THREE.Vector2(worldX(x), worldZ(z)));
-          cur = cameFrom.get(cur);
+        for (let cur = current; cur !== -1; cur = came[cur]) {
+          path.push(new THREE.Vector2(worldX(cur & 63), worldZ(cur >> 6)));
         }
         return path.reverse();
       }
-      heap.delete(current);
-      const [cx, cz] = current.split(",").map(Number);
+      if (closed[current]) continue;
+      closed[current] = 1;
+      const cx = current & 63;
+      const cz = current >> 6;
       for (const [dx, dz] of [
         [1, 0],
         [-1, 0],
@@ -698,30 +760,42 @@ export class Mansion {
       ]) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (!this.floors.has(key(nx, nz))) continue;
-        if (this.blockedTiles.has(key(nx, nz)) && key(nx, nz) !== goal) continue;
-        const tentative = (gScore.get(current) ?? Infinity) + 1;
-        const nk = key(nx, nz);
-        if (tentative < (gScore.get(nk) ?? Infinity)) {
-          cameFrom.set(nk, current);
-          gScore.set(nk, tentative);
-          fScore.set(nk, tentative + Math.hypot(tx - nx, tz - nz));
-          heap.add(nk);
-        }
+        const nk = id(nx, nz);
+        if (closed[nk]) continue;
+        const k = key(nx, nz);
+        if (!this.floors.has(k)) continue;
+        if (this.blockedTiles.has(k) && nk !== goal) continue;
+        const tentative = g[current] + 1;
+        if (tentative >= g[nk]) continue;
+        came[nk] = current;
+        g[nk] = tentative;
+        f[nk] = tentative + Math.abs(tx - nx) + Math.abs(tz - nz);
+        heap.push(nk);
+        up(heap.length - 1);
       }
     }
     return [];
   }
 
+  /** Floor tiles Pearl may wander to, indexed once at build time. */
+  private indexWalkable() {
+    for (const k of this.floors) {
+      if (this.blockedTiles.has(k)) continue;
+      const [x, z] = k.split(",").map(Number);
+      const tile: [number, number] = [x, z];
+      this.walkable.push(tile);
+      const space = this.spaceOf.get(k)?.id;
+      if (!space) continue;
+      const list = this.spaceTiles.get(space);
+      if (list) list.push(tile);
+      else this.spaceTiles.set(space, [tile]);
+    }
+  }
+
   randomFloorTile(spaceId?: string): [number, number] {
-    const candidates = [...this.floors].filter((k) => {
-      if (this.blockedTiles.has(k)) return false;
-      if (!spaceId) return true;
-      return this.spaceOf.get(k)?.id === spaceId;
-    });
-    const pick = candidates[Math.floor(Math.random() * candidates.length)];
-    const [x, z] = pick.split(",").map(Number);
-    return [x, z];
+    const list = (spaceId ? this.spaceTiles.get(spaceId) : this.walkable) ?? this.walkable;
+    if (!list.length) return [toTile(this.playerSpawn.x), toTile(this.playerSpawn.y)];
+    return list[Math.floor(Math.random() * list.length)];
   }
 
   roomCenter(spaceId: string): THREE.Vector2 {

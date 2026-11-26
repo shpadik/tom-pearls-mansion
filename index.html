@@ -97,7 +97,15 @@
           <ul class="roster" id="roster"></ul>
         </div>
 
-        <canvas class="minimap" id="minimap" width="320" height="320" aria-label="Mansion map"></canvas>
+        <div class="mapwrap">
+          <canvas class="minimap" id="minimap" width="320" height="320" aria-label="Mansion map"></canvas>
+          <ul class="mapkey" aria-hidden="true">
+            <li class="is-you"><i></i>you</li>
+            <li class="is-friend"><i></i>friends</li>
+            <li class="is-fuse"><i></i>fuses</li>
+            <li class="is-exit"><i></i>door</li>
+          </ul>
+        </div>
 
         <div class="chat" id="chat">
           <ul class="chat__log" id="chatLog"></ul>

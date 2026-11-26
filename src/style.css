@@ -483,8 +483,8 @@ kbd {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--pearl);
-  box-shadow: 0 0 8px rgba(199, 125, 255, 0.8);
+  background: var(--dot, var(--pearl));
+  box-shadow: 0 0 8px var(--dot, rgba(199, 125, 255, 0.8));
 }
 
 .roster li.is-down::before {
@@ -580,14 +580,66 @@ kbd {
 }
 
 /* ── map ────────────────────────────────────────────────────── */
-.minimap {
+.mapwrap {
   position: absolute;
   right: clamp(12px, 2.6vw, 26px);
   top: calc(clamp(12px, 2.6vw, 26px) + env(safe-area-inset-top) + 86px);
   width: clamp(108px, 16vw, 146px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.minimap {
+  width: 100%;
   height: auto;
-  opacity: 0.72;
   filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.55));
+}
+
+.mapkey {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 8px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  color: rgba(239, 230, 210, 0.5);
+}
+
+.mapkey li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mapkey i {
+  width: 5px;
+  height: 5px;
+  font-style: normal;
+  border-radius: 1px;
+  background: var(--k);
+}
+
+.mapkey .is-you {
+  --k: #f4ecdb;
+}
+
+.mapkey .is-friend {
+  --k: #7ef0d4;
+}
+
+.mapkey .is-fuse {
+  --k: #ffd68c;
+}
+
+.mapkey .is-exit {
+  --k: #96ffc8;
 }
 
 /* ── chat ───────────────────────────────────────────────────── */
@@ -921,9 +973,13 @@ kbd {
     bottom: 32%;
   }
 
-  .minimap {
+  .mapwrap {
     width: 96px;
     top: calc(env(safe-area-inset-top) + 104px);
+  }
+
+  .mapkey {
+    font-size: 9px;
   }
 
   .chat {

@@ -35,7 +35,6 @@ export class Player {
   downTimer = 0;
   private bob = 0;
   private stepAccum = 0;
-  private wasHidden = false;
   private flashTarget: THREE.Object3D;
 
   constructor(camera: THREE.PerspectiveCamera, spawn: THREE.Vector2) {
@@ -106,7 +105,6 @@ export class Player {
     } else {
       this.flashlight.intensity = this.downed ? TORCH_DOWNED : TORCH;
     }
-    this.wasHidden = Boolean(this.hiddenIn);
   }
 
   consumeStep(): boolean {
@@ -115,13 +113,5 @@ export class Player {
       return true;
     }
     return false;
-  }
-
-  get isMoving() {
-    return true;
-  }
-
-  wasHiding() {
-    return this.wasHidden;
   }
 }

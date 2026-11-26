@@ -21,7 +21,7 @@ export interface PearlHooks {
   onSpotted: () => void;
   onLost: () => void;
   onGrab: (playerId: string) => void;
-  onFootstep: (distance: number, pan: number) => void;
+  onFootstep: (distance: number) => void;
   onHideFound: (spot: HideSpot) => void;
 }
 
@@ -54,6 +54,9 @@ export class Pearl {
   private stepTimer = 0;
   private headedToHide: HideSpot | null = null;
   private hideSearchTimer = 0;
+  /** whoever she is chasing right now, so update() need not scan twice */
+  private chase: SensedPlayer | null = null;
+  private hunting = false;
   private world: Mansion;
   private visual: THREE.Group;
   private cardW = 2.5;
@@ -168,17 +171,13 @@ export class Pearl {
       this.think(dt, players, hooks, seenHides);
     }
 
-    if (this.state !== "grab" && this.state !== "stunned") {
-      this.moveAlongPath(dt, hooks);
-    }
+    if (this.state !== "grab" && this.state !== "stunned") this.moveAlongPath(dt);
 
     this.updateVisuals(dt);
 
-    if (this.state === "hunt") {
-      const target = this.nearestVisible(players);
-      if (target) {
-        this.yawFacing = Math.atan2(-(target.pos.x - this.pos.x), -(target.pos.z - this.pos.z));
-      }
+    if (this.state === "hunt" && this.chase) {
+      const p = this.chase.pos;
+      this.yawFacing = Math.atan2(-(p.x - this.pos.x), -(p.z - this.pos.z));
     } else if (this.path.length > 1) {
       const next = this.path[Math.min(this.pathIndex, this.path.length - 1)];
       this.yawFacing = Math.atan2(-(next.x - this.pos.x), -(next.y - this.pos.z));
@@ -187,7 +186,7 @@ export class Pearl {
     this.stepTimer += dt * (this.state === "hunt" ? 4.2 : 2.1);
     if (this.stepTimer > 1) {
       this.stepTimer = 0;
-      hooks.onFootstep(this.distanceToCam ?? 0, 0);
+      hooks.onFootstep(this.distanceToCam);
     }
   }
 
@@ -211,25 +210,27 @@ export class Pearl {
 
   private updateVisuals(dt: number) {
     // hover, bob, and pulse harder while hunting
-    this.bob += dt * (this.state === "hunt" ? 9 : 3.6);
     const hunting = this.state === "hunt";
+    this.bob += dt * (hunting ? 9 : 3.6);
     this.sprite.position.y = this.cardH / 2 + Math.sin(this.bob) * (hunting ? 0.09 : 0.045);
     this.sprite.scale.set(this.cardW, this.cardH + Math.sin(this.bob * 1.7) * 0.04, 1);
-    const mat = this.sprite.material as THREE.SpriteMaterial;
-    mat.color.setHex(hunting ? 0xffe9f2 : 0xdcc8f4);
+    if (hunting !== this.hunting) {
+      this.hunting = hunting;
+      (this.sprite.material as THREE.SpriteMaterial).color.setHex(hunting ? 0xffe9f2 : 0xdcc8f4);
+      this.light.intensity = hunting ? 44 : 26;
+    }
     const auraMat = this.aura.material as THREE.SpriteMaterial;
     auraMat.opacity = hunting ? 0.82 : 0.42 + Math.sin(this.bob * 0.7) * 0.06;
-    this.light.intensity = hunting ? 44 : 24;
     this.visual.position.set(this.pos.x, 0, this.pos.z);
   }
 
   private think(dt: number, players: SensedPlayer[], hooks: PearlHooks, seenHides: Set<string>) {
-    let visible = this.nearestVisible(players);
+    const visible = this.nearestVisible(players);
 
     if (visible) {
-      if (!this.seenLast && this.state !== "hunt") hooks.onSpotted();
-      else if (!this.seenLast) hooks.onSpotted();
+      if (!this.seenLast) hooks.onSpotted();
       this.seenLast = true;
+      this.chase = visible;
       this.state = "hunt";
       this.huntTimer = 0;
       this.lastKnown.set(visible.pos.x, visible.pos.z);
@@ -237,6 +238,7 @@ export class Pearl {
       this.repathIn = Math.min(this.repathIn, 0.12);
     } else if (this.state === "hunt") {
       this.seenLast = false;
+      this.chase = null;
       this.huntTimer += dt;
       if (this.huntTimer > 5.6) {
         this.state = "search";
@@ -315,12 +317,7 @@ export class Pearl {
   }
 
   private buildPath() {
-    const goal =
-      this.state === "hunt"
-        ? this.lastKnown
-        : this.state === "patrol"
-          ? this.target
-          : this.target;
+    const goal = this.state === "hunt" ? this.lastKnown : this.target;
     if (!this.world.floors.size) return;
     const path = this.world.findPath(this.pos.x, this.pos.z, goal.x, goal.y);
     if (path.length) {
@@ -329,9 +326,9 @@ export class Pearl {
     }
   }
 
-  private moveAlongPath(dt: number, hooks: PearlHooks) {
+  private moveAlongPath(dt: number) {
     if (!this.path.length) return;
-    const speed = SPEEDS[this.state] * (this.state === "hunt" ? 1 : 1);
+    const speed = SPEEDS[this.state];
     const wp = this.path[this.pathIndex];
     let dx = wp.x - this.pos.x;
     let dz = wp.y - this.pos.z;
@@ -353,7 +350,6 @@ export class Pearl {
       this.pos.z += (dz / dist) * step;
       this.world.resolve(this.pos, 0.44);
     }
-    void hooks;
   }
 
   private pickPatrolTarget() {

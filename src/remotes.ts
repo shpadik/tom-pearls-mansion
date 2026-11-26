@@ -2,12 +2,22 @@ import * as THREE from "three";
 import type { RemotePlayer } from "./net";
 
 /**
- * The bodies of the other players. Nothing fancy: a coat, a head and a small
- * glow so a friend is findable in the fog. They are lit by your torch, so
- * rounding a corner into one still lands.
+ * The bodies of the other players: a coat, a head, a glow so a friend is
+ * findable in the fog, and their name floating over them. The tint is derived
+ * from the player id, so the colour you see in the room is the same colour as
+ * their dot in the roster.
  */
 
 const TINTS = [0x7ef0d4, 0xffbc6b, 0x93c9ff, 0xffa1d8];
+
+/** Same colour for the same person, every client. */
+export function tintFor(id: string) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return TINTS[hash % TINTS.length];
+}
+
+const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
 function tagTexture() {
   const size = 64;
@@ -26,11 +36,50 @@ function tagTexture() {
   return tex;
 }
 
+/** A name painted dark-backed so it stays readable against fog and torchlight. */
+function nameTexture(name: string, tint: number) {
+  const text = (name || "guest").slice(0, 12);
+  const font = `600 26px ui-monospace, "Spline Sans Mono", monospace`;
+  const pad = 12;
+  const height = 42;
+
+  const measure = document.createElement("canvas").getContext("2d")!;
+  measure.font = font;
+  const width = Math.max(72, Math.ceil(measure.measureText(text).width) + pad * 2);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = font;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.fillStyle = "rgba(9, 5, 14, 0.62)";
+  ctx.beginPath();
+  ctx.roundRect(0, 3, width, height - 6, 7);
+  ctx.fill();
+
+  ctx.fillStyle = hex(tint);
+  ctx.fillText(text, width / 2, height / 2 + 1);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return { tex, aspect: width / height };
+}
+
 class Figure {
   readonly group = new THREE.Group();
+  readonly tint: number;
   private seen = false;
+  private label: THREE.Sprite;
+  private labelFor = "";
+  private labelTex: THREE.Texture | null = null;
 
-  constructor(tint: number, tag: THREE.Texture) {
+  constructor(tint: number, tag: THREE.Texture, name: string) {
+    this.tint = tint;
     const coat = new THREE.MeshLambertMaterial({
       color: tint,
       emissive: tint,
@@ -56,14 +105,37 @@ class Figure {
         map: tag,
         color: tint,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.45,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
-    marker.scale.set(0.6, 0.6, 1);
-    marker.position.y = 1.98;
+    marker.scale.set(0.5, 0.5, 1);
+    marker.position.y = 1.92;
     this.group.add(marker);
+
+    this.label = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
+    this.group.add(this.label);
+    this.setName(name);
+  }
+
+  setName(name: string) {
+    const next = name || "guest";
+    if (next === this.labelFor) return;
+    this.labelFor = next;
+    const { tex, aspect } = nameTexture(next, this.tint);
+    const mat = this.label.material as THREE.SpriteMaterial;
+    this.labelTex?.dispose();
+    mat.map = tex;
+    mat.needsUpdate = true;
+    this.labelTex = tex;
+    const height = 0.3;
+    this.label.scale.set(height * aspect, height, 1);
+    this.label.position.y = 2.24;
+  }
+
+  get name() {
+    return this.labelFor;
   }
 
   update(p: RemotePlayer, dt: number) {
@@ -87,21 +159,30 @@ export class RemotePlayers {
     return this.figures.size;
   }
 
+  /** What the automated checks look at. */
+  get info() {
+    return [...this.figures.entries()].map(([id, f]) => ({
+      id,
+      name: f.name,
+      tint: hex(f.tint),
+      visible: f.group.visible,
+    }));
+  }
+
   sync(players: RemotePlayer[], selfId: string | null, dt: number) {
     this.tag ??= tagTexture();
     const live = new Set<string>();
-    let index = 0;
     for (const p of players) {
       if (p.id === selfId) continue;
       live.add(p.id);
       let figure = this.figures.get(p.id);
       if (!figure) {
-        figure = new Figure(TINTS[index % TINTS.length], this.tag);
+        figure = new Figure(tintFor(p.id), this.tag, p.name);
         this.figures.set(p.id, figure);
         this.group.add(figure.group);
       }
+      figure.setName(p.name);
       figure.update(p, dt);
-      index++;
     }
     for (const [id, figure] of this.figures) {
       if (live.has(id)) continue;

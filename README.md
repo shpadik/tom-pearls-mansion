@@ -1,0 +1,62 @@
+# Tom Pearl's Mansion
+
+A co-op 3D horror escape set in Tom Pearl's mansion. Find your way out before he finds you.
+
+Built with Three.js, TypeScript and Vite. One Node process serves the built game and the WebSocket
+relay on the same origin, so a single URL is everything you need — no separate game server to point
+players at.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `WASD` | move |
+| `Shift` | run |
+| `C` | crouch |
+| `E` | use / hide |
+| `Enter` | chat |
+| `Esc` | pause |
+
+Touch controls appear automatically on phones and tablets.
+
+## Co-op
+
+Pick **Enter the mansion** to play alone, or enter a 4-letter room code to join friends. Whoever
+creates a room hosts it; everyone sees the same house, the same fuse box and the same Tom Pearl.
+Share the code, not a URL.
+
+## Run locally
+
+```bash
+npm install
+npm run dev          # game on http://localhost:3000, relay on :3001
+npm run serve        # production build + single-origin server on :3001
+```
+
+`npm run serve` is the closest thing to production: build the bundle, then let
+`server/rooms.mjs` serve `dist/` and the relay together.
+
+## Deploy
+
+`render.yaml` is a complete Render Blueprint:
+
+```bash
+# push this repo to GitHub, then in Render: New > Blueprint > pick the repo
+```
+
+Render runs `npm install --include=dev && npm run build`, starts `node server/rooms.mjs`, and
+health-checks `/health`. The server reads `PORT` from the environment, so nothing else needs
+configuring. WebSocket co-op works on the same URL because the relay shares the HTTP server.
+
+Any host that runs a Node process with a `PORT` env var will work the same way.
+
+## Tests and tools
+
+```bash
+node tools/coop-check.mjs                              # relay protocol checks
+node tools/coop-live.mjs wss://your-host.example.com   # live two-client co-op check
+```
+
+## Credits
+
+Audio clips belong to their creators. Built for friends; not affiliated with anyone.

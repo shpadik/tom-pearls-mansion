@@ -16,6 +16,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createGzip } from "node:zlib";
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.COOP_PORT ?? process.env.PORT ?? 3001);
@@ -86,12 +87,30 @@ function presence(room) {
   };
 }
 
-function sendFile(res, file, status = 200) {
-  res.writeHead(status, {
-    "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
-    "cache-control": file.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
-  });
-  createReadStream(file).pipe(res);
+// Text assets ship gzipped: the bundle is ~590 kB raw and ~156 kB gzipped,
+// which is the difference between a fast load and a slow one on a poor link.
+const COMPRESSIBLE = new Set([".html", ".js", ".css", ".json", ".svg"]);
+
+function sendFile(res, req, file, status = 200) {
+  const ext = extname(file).toLowerCase();
+  // Vite hashes everything under /assets/, so those can be cached forever.
+  const immutable = file.includes(`${join(DIST, "assets")}`);
+  const headers = {
+    "content-type": MIME[ext] ?? "application/octet-stream",
+    "cache-control": file.endsWith("index.html")
+      ? "no-cache"
+      : immutable
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=3600",
+    vary: "accept-encoding",
+  };
+  const gzip = COMPRESSIBLE.has(ext) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+  if (gzip) headers["content-encoding"] = "gzip";
+  res.writeHead(status, headers);
+  const stream = createReadStream(file);
+  stream.on("error", () => res.destroy());
+  if (gzip) stream.pipe(createGzip()).pipe(res);
+  else stream.pipe(res);
 }
 
 const http = createServer((req, res) => {
@@ -118,10 +137,10 @@ const http = createServer((req, res) => {
     return;
   }
   if (existsSync(file) && statSync(file).isFile()) {
-    sendFile(res, file);
+    sendFile(res, req, file);
     return;
   }
-  sendFile(res, index);
+  sendFile(res, req, index);
 });
 
 const wss = new WebSocketServer({ server: http });

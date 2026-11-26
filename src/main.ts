@@ -8,7 +8,7 @@ import { ACTS, TAPES, ENDINGS, CAUGHT_COPY } from "./story";
 import { pickLine } from "./lines";
 import { Net } from "./net";
 import { Lobby } from "./lobby";
-import { RemotePlayers } from "./remotes";
+import { RemotePlayers, tintFor } from "./remotes";
 import { ChatPanel } from "./chat";
 import { Minimap } from "./minimap";
 
@@ -30,7 +30,9 @@ try {
   $<HTMLButtonElement>("joinBtn").disabled = true;
   throw new Error("WebGL unavailable");
 }
-const baseRatio = Math.min(window.devicePixelRatio || 1, isTouch ? 1.4 : 1.8) * 0.82;
+// Cap the backing store: extra pixels cost fill rate in a foggy house and buy
+// little, so a retina screen renders at roughly 1.3x instead of full 2x.
+const baseRatio = Math.min(window.devicePixelRatio || 1, isTouch ? 1.3 : 1.6) * 0.8;
 renderer.setPixelRatio(baseRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -112,6 +114,13 @@ function titleCamera(dt: number) {
 }
 
 // ── UI helpers ─────────────────────────────────────────────────
+// The HUD is touched several times a second, not every frame: each helper
+// remembers what is already on screen and returns early when nothing changed.
+let lastPrompt: string | null = null;
+let lastRoomLabel = "";
+let lastStamina = -1;
+let rosterSig = "";
+
 let sayToken = 0;
 function say(text: string, ms = 4200) {
   const el = $("subtitles");
@@ -125,6 +134,8 @@ function say(text: string, ms = 4200) {
 }
 
 function setPrompt(text: string | null) {
+  if (text === lastPrompt) return;
+  lastPrompt = text;
   const el = $("prompt");
   if (!text) {
     el.classList.add("hidden");
@@ -163,12 +174,18 @@ function updateCarry() {
 }
 
 function updateStamina() {
-  $("staminaFill").style.transform = `scaleX(${player.stamina.toFixed(3)})`;
-  $("staminaWrap").classList.toggle("is-empty", player.stamina < 0.06);
+  const stamina = Math.round(player.stamina * 100) / 100;
+  if (stamina === lastStamina) return;
+  lastStamina = stamina;
+  $("staminaFill").style.transform = `scaleX(${stamina})`;
+  $("staminaWrap").classList.toggle("is-empty", stamina < 0.06);
 }
 
 function setRoomLabel() {
-  $("roomName").textContent = player.hiddenIn ? "hidden" : mansion.spaceLabelAt(player.pos.x, player.pos.z);
+  const label = player.hiddenIn ? "hidden" : mansion.spaceLabelAt(player.pos.x, player.pos.z);
+  if (label === lastRoomLabel) return;
+  lastRoomLabel = label;
+  $("roomName").textContent = label;
 }
 
 // ── pickups ────────────────────────────────────────────────────
@@ -226,12 +243,40 @@ function makePlunger() {
   return g;
 }
 
-function buildPickups() {
-  for (const p of pickups) p.mesh.parent?.remove(p.mesh);
+/** Seeded RNG so everyone in a room gets the same fuse layout. */
+function seededRandom(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seedFor(code: string) {
+  let h = 2166136261;
+  for (let i = 0; i < code.length; i++) h = Math.imul(h ^ code.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function buildPickups(random: () => number = Math.random) {
+  // rebuilt on every retry and on joining a room, so give the old buffers back
+  for (const p of pickups) {
+    p.mesh.parent?.remove(p.mesh);
+    p.mesh.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const mat = mesh.material;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else mat.dispose();
+    });
+  }
   pickups = [];
   const spots = [...mansion.fuseCandidates];
   for (let i = 0; i < 3; i++) {
-    const pick = spots.splice(Math.floor(Math.random() * spots.length), 1)[0];
+    const pick = spots.splice(Math.floor(random() * spots.length), 1)[0];
     const mesh = makeFuse();
     mesh.position.set(worldX(pick[0]), 0, worldZ(pick[1]));
     scene.add(mesh);
@@ -246,7 +291,7 @@ function buildPickups() {
   for (const spot of mansion.tapeSpots) {
     const mesh = makeTape();
     mesh.position.set(worldX(spot[0]), 0, worldZ(spot[1]));
-    mesh.rotation.y = Math.random() * Math.PI;
+    mesh.rotation.y = random() * Math.PI;
     scene.add(mesh);
     pickups.push({
       kind: "tape",
@@ -311,18 +356,16 @@ const hooks = {
     }
   },
   onFootstep(distance: number) {
-    const d = pearl?.distanceTo(player.pos) ?? 99;
-    if (d > 26) return;
+    if (distance > 26) return;
     audio.noise({
       duration: 0.13,
-      gain: THREE.MathUtils.clamp(0.5 - d / 60, 0.03, 0.4),
+      gain: THREE.MathUtils.clamp(0.5 - distance / 60, 0.03, 0.4),
       freq: 130,
       q: 0.8,
       pan: panTo(pearl?.pos.x ?? 0, pearl?.pos.z ?? 0),
       reverb: 0.8,
       echo: 0.3,
     });
-    void distance;
   },
   onHideFound(spot: HideSpot) {
     audio.doorSlam(panTo(spot.x, spot.z));
@@ -582,6 +625,9 @@ async function startGame(room?: { code: string; name: string }) {
       line.textContent = err instanceof Error ? err.message : "Could not join that room.";
       return;
     }
+    // both ends of the room shuffle the fuses the same way, so a fuse one
+    // player carries really is missing from the other player's house
+    buildPickups(seededRandom(seedFor(room.code)));
   }
   resetWorld();
   state = "playing";
@@ -715,19 +761,25 @@ function closeChat() {
 }
 
 function updateRoster() {
+  const sig = `${player.hiddenIn ? 1 : 0}|${net.code}|${net.connected}|${chat.isOpen}|${net.players
+    .map((p) => `${p.id}:${p.name}:${p.hidden ? 1 : 0}`)
+    .join(",")}`;
+  if (sig === rosterSig) return;
+  rosterSig = sig;
   const el = $("roster");
   el.innerHTML = "";
-  const add = (text: string, hidden: boolean, you: boolean) => {
+  const add = (text: string, hidden: boolean, you: boolean, tint?: number) => {
     const li = document.createElement("li");
+    if (tint !== undefined) li.style.setProperty("--dot", `#${tint.toString(16).padStart(6, "0")}`);
     li.textContent = text;
     li.classList.toggle("is-you", you);
     li.classList.toggle("is-hidden", hidden);
     el.appendChild(li);
   };
-  add(player.hiddenIn ? "you — hidden" : "you", Boolean(player.hiddenIn), true);
+  add(player.hiddenIn ? "you — hidden" : "you", Boolean(player.hiddenIn), true, 0xf4ecdb);
   for (const p of net.players) {
     if (p.id === net.id) continue;
-    add(`${p.name}${p.hidden ? " — hidden" : ""}`, Boolean(p.hidden), false);
+    add(`${p.name}${p.hidden ? " — hidden" : ""}`, Boolean(p.hidden), false, tintFor(p.id));
   }
   $("roomCodeHud").textContent = net.code ? `room ${net.code}` : "";
   chat.setAvailable(net.connected);
@@ -915,6 +967,11 @@ $("joinForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const code = $<HTMLInputElement>("roomCode").value.trim().toUpperCase().slice(0, 4);
   const name = $<HTMLInputElement>("playerName").value.trim().slice(0, 12) || "guest";
+  try {
+    localStorage.setItem("tp:name", name);
+  } catch {
+    /* private mode */
+  }
   const line = $("roomLine");
   line.classList.remove("is-error");
   line.textContent = code ? `Knocking on room ${code}...` : "Finding you a room...";
@@ -924,6 +981,13 @@ $("joinForm").addEventListener("submit", (e) => {
     line.textContent = `Room ${net.code} — share that code. ${inside > 0 ? `${inside} already in.` : "You are first in."}`;
   });
 });
+try {
+  const saved = localStorage.getItem("tp:name");
+  if (saved) $<HTMLInputElement>("playerName").value = saved.slice(0, 12);
+} catch {
+  /* private mode */
+}
+
 $("retryBtn").addEventListener("click", () => void startGame());
 $("againBtn").addEventListener("click", () => void startGame());
 $("resumeBtn").addEventListener("click", resumeGame);
@@ -949,6 +1013,7 @@ const clock = new THREE.Clock();
 let engineSeconds = 0;
 let hudAccum = 0;
 let netAccum = 0;
+let hudHidden = "";
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -1026,12 +1091,14 @@ function frame() {
       }
     }
 
+    // one proximity search per frame: reuse its label for the prompt, and only
+    // search again after using something because that changes the world
+    let action = nearestAction();
     if (usePressed) {
       usePressed = false;
-      nearestAction()?.run();
+      action?.run();
+      action = nearestAction();
     }
-
-    const action = nearestAction();
     setPrompt(action ? action.label : null);
 
     hudAccum += dt;
@@ -1071,12 +1138,11 @@ function frame() {
 
     remotes.group.visible = remotes.count > 0;
 
-    if (player.hiddenIn) {
-      setPrompt("Leave the hiding spot");
+    const hidden = player.hiddenIn ? "yes" : "no";
+    if (hudHidden !== hidden) {
+      hudHidden = hidden;
+      $("hud").dataset.hidden = hidden;
     }
-
-    const h = $("hud");
-    h.dataset.hidden = player.hiddenIn ? "yes" : "no";
   }
 
   if (state === "title") renderer.render(lobby.scene, lobby.camera);
@@ -1150,7 +1216,24 @@ Object.defineProperty(window, "__tp", {
       return { fuses: fusesHeld, plunger: plungerUses };
     },
     get remotes() {
-      return { figures: remotes.count, visible: remotes.group.visible };
+      return { figures: remotes.count, visible: remotes.group.visible, players: remotes.info };
+    },
+    torch(n?: number) {
+      if (n !== undefined) player.flashlight.intensity = n;
+      return player.flashlight.intensity;
+    },
+    exposure(n?: number) {
+      if (n !== undefined) renderer.toneMappingExposure = n;
+      return renderer.toneMappingExposure;
+    },
+    get perf() {
+      return {
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        programs: renderer.info.programs?.length ?? 0,
+      };
     },
     get chat() {
       return {

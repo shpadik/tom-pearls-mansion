@@ -48,6 +48,8 @@ export class AudioEngine {
   private buffers = new Map<string, AudioBuffer>();
   private customChecked = new Set<string>();
   private mutter: { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode } | null = null;
+  /** last values pushed at the mutter nodes, so the loop only writes changes */
+  private mutterAt = { gain: -1, freq: -1, pan: -2 };
   private lastHeart = 0;
   muted = false;
 
@@ -347,9 +349,21 @@ export class AudioEngine {
     if (!this.mutter) return;
     const near = Math.max(0, 1 - distance / 34);
     const g = this.muted ? 0 : near * near * 0.5;
-    this.mutter.gain.gain.value = g;
-    this.mutter.filter.frequency.value = 300 + near * 2600;
-    this.mutter.pan.pan.value = Math.max(-1, Math.min(1, pan));
+    const freq = 300 + near * 2600;
+    const p = Math.max(-1, Math.min(1, pan));
+    const last = this.mutterAt;
+    if (Math.abs(g - last.gain) > 0.004) {
+      last.gain = g;
+      this.mutter.gain.gain.value = g;
+    }
+    if (Math.abs(freq - last.freq) > 12) {
+      last.freq = freq;
+      this.mutter.filter.frequency.value = freq;
+    }
+    if (Math.abs(p - last.pan) > 0.01) {
+      last.pan = p;
+      this.mutter.pan.pan.value = p;
+    }
   }
 
   /** Spoken fallback for lines that have no audio file. */
