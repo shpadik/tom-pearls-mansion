@@ -16,8 +16,10 @@ players at.
 | `E` | use / hide |
 | `Enter` | chat |
 | `Esc` | pause |
+| `F` | fullscreen |
 
-Touch controls appear automatically on phones and tablets.
+Touch controls appear automatically on phones and tablets: the left thumb walks, and dragging
+anywhere else on the screen aims the torch.
 
 ## Co-op
 

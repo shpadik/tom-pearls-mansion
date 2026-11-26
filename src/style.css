@@ -48,6 +48,7 @@ body {
   width: 100%;
   height: 100%;
   display: block;
+  touch-action: none;
   image-rendering: pixelated;
   background: var(--ink);
 }
@@ -161,6 +162,38 @@ body {
 
 .timecode {
   font-variant-numeric: tabular-nums;
+}
+
+.title-top__right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ── fullscreen toggle ──────────────────────────────────────── */
+.fs-btn {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: lowercase;
+  color: rgba(239, 230, 210, 0.55);
+  background: rgba(11, 5, 16, 0.5);
+  border: 1px solid rgba(199, 125, 255, 0.22);
+  border-radius: 2px;
+  padding: 5px 9px;
+  cursor: pointer;
+  transition: color 140ms linear, border-color 140ms linear;
+}
+
+.fs-btn:hover,
+.fs-btn.is-on {
+  color: var(--bone);
+  border-color: rgba(199, 125, 255, 0.5);
+}
+
+.fs-btn--hud {
+  align-self: flex-end;
+  pointer-events: auto;
 }
 
 /* logo */
@@ -840,14 +873,6 @@ kbd {
   background: rgba(11, 5, 16, 0.32);
   pointer-events: auto;
   touch-action: none;
-}
-
-.stick--look {
-  left: auto;
-  right: 26px;
-  bottom: auto;
-  top: 34%;
-  opacity: 0.4;
 }
 
 .stick__nub {

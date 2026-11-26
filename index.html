@@ -27,7 +27,10 @@
       <section class="screen screen--title" id="title">
         <header class="title-top">
           <span class="rec"><i></i>rec</span>
-          <span class="timecode" id="titleTime">00:00:00</span>
+          <div class="title-top__right">
+            <span class="timecode" id="titleTime">00:00:00</span>
+            <button class="fs-btn" type="button" data-fs>fullscreen</button>
+          </div>
         </header>
 
         <div class="title-main">
@@ -80,6 +83,7 @@
             <span><kbd>E</kbd> use / hide</span>
             <span><kbd>Enter</kbd> chat</span>
             <span><kbd>Esc</kbd> pause</span>
+            <span><kbd>F</kbd> fullscreen</span>
           </div>
           <p class="credit">Built for friends. Not affiliated with anyone.</p>
         </footer>
@@ -105,6 +109,7 @@
             <li class="is-fuse"><i></i>fuses</li>
             <li class="is-exit"><i></i>door</li>
           </ul>
+          <button class="fs-btn fs-btn--hud" type="button" data-fs>fullscreen</button>
         </div>
 
         <div class="chat" id="chat">
@@ -172,7 +177,6 @@
       <!-- ── touch ─────────────────────────────────────────────── -->
       <div class="touch hidden" id="touch" aria-hidden="true">
         <div class="stick" id="stickMove"><div class="stick__nub" id="stickMoveNub"></div></div>
-        <div class="stick stick--look" id="stickLook"><div class="stick__nub" id="stickLookNub"></div></div>
         <div class="touch__buttons">
           <button class="tbtn tbtn--run" data-action="run" type="button">run</button>
           <button class="tbtn tbtn--crouch" data-action="crouch" type="button">crouch</button>

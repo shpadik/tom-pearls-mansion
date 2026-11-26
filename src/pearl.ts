@@ -54,6 +54,9 @@ export class Pearl {
   private stepTimer = 0;
   private headedToHide: HideSpot | null = null;
   private hideSearchTimer = 0;
+  /** who was hiding last frame, and how long they get to slip away unseen */
+  private wasHidden = new Set<string>();
+  private slippedOut = new Map<string, number>();
   /** whoever she is chasing right now, so update() need not scan twice */
   private chase: SensedPlayer | null = null;
   private hunting = false;
@@ -119,6 +122,7 @@ export class Pearl {
   /** Is this player currently visible to Pearl? */
   canSee(player: SensedPlayer) {
     if (player.hiddenIn || player.downed) return false;
+    if ((this.slippedOut.get(player.id) ?? 0) > 0) return false;
     const dx = player.pos.x - this.pos.x;
     const dz = player.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
@@ -158,6 +162,7 @@ export class Pearl {
     seenHides: Set<string>
   ) {
     this.stateTimer += dt;
+    this.trackSlippingOut(dt, players);
 
     if (this.state === "stunned") {
       this.stunTimer -= dt;
@@ -224,6 +229,22 @@ export class Pearl {
     this.visual.position.set(this.pos.x, 0, this.pos.z);
   }
 
+  /** Leaving a hiding spot should not end in an instant grab at the wardrobe door. */
+  private trackSlippingOut(dt: number, players: SensedPlayer[]) {
+    for (const p of players) {
+      if (p.hiddenIn) {
+        this.wasHidden.add(p.id);
+      } else if (this.wasHidden.delete(p.id)) {
+        this.slippedOut.set(p.id, 2.4);
+      }
+    }
+    for (const [id, left] of this.slippedOut) {
+      const next = left - dt;
+      if (next <= 0) this.slippedOut.delete(id);
+      else this.slippedOut.set(id, next);
+    }
+  }
+
   private think(dt: number, players: SensedPlayer[], hooks: PearlHooks, seenHides: Set<string>) {
     const visible = this.nearestVisible(players);
 
@@ -283,15 +304,13 @@ export class Pearl {
               hooks.onGrab(occupant.id);
               return;
             }
-            this.headedToHide = null;
-            this.searchTimer = 3;
+            // nothing in this one, so stop hovering by the furniture
+            this.leaveTheArea();
           }
         }
       }
-      if (this.searchTimer > 12 || (this.path.length === 0 && this.searchTimer > 2.5)) {
-        this.headedToHide = null;
-        this.state = "patrol";
-        this.pickPatrolTarget();
+      if (this.searchTimer > 7 || (this.path.length === 0 && this.searchTimer > 2.5)) {
+        this.leaveTheArea();
       }
     }
 
@@ -352,9 +371,34 @@ export class Pearl {
     }
   }
 
-  private pickPatrolTarget() {
-    const [tx, tz] = this.world.randomFloorTile();
-    this.target.set((tx + 0.5) * 2, (tz + 0.5) * 2);
+  /** Give up on this corner and walk somewhere clearly elsewhere. */
+  private leaveTheArea() {
+    this.headedToHide = null;
+    this.hideSearchTimer = 0;
+    this.searchTimer = 0;
+    this.state = "patrol";
+    this.pickPatrolTarget(this.lastKnown);
+  }
+
+  private pickPatrolTarget(awayFrom?: THREE.Vector2) {
+    let bestX = 0;
+    let bestZ = 0;
+    let bestD = -1;
+    // a few candidates, keep the one furthest from where the trail went cold
+    const tries = awayFrom ? 7 : 1;
+    for (let i = 0; i < tries; i++) {
+      const [tx, tz] = this.world.randomFloorTile();
+      const x = (tx + 0.5) * 2;
+      const z = (tz + 0.5) * 2;
+      const d = awayFrom ? Math.hypot(x - awayFrom.x, z - awayFrom.y) : 0;
+      if (d > bestD) {
+        bestD = d;
+        bestX = x;
+        bestZ = z;
+      }
+      if (d > 13) break;
+    }
+    this.target.set(bestX, bestZ);
     this.state = "patrol";
     this.stateTimer = 0;
     this.repathIn = 0;
@@ -379,6 +423,7 @@ export class Pearl {
     let bestD = Infinity;
     for (const p of players) {
       if (p.downed || p.hiddenIn) continue;
+      if ((this.slippedOut.get(p.id) ?? 0) > 0) continue;
       const d = this.distanceTo(p.pos);
       if (d < bestD) {
         bestD = d;

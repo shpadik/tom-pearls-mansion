@@ -803,6 +803,7 @@ window.addEventListener("keydown", (e) => {
   }
   keys.add(e.code);
   if (e.code === "KeyE") usePressed = true;
+  if (e.code === "KeyF" && state === "playing") void toggleFullscreen();
   if (e.code === "Escape" && state === "playing") pauseGame();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -823,11 +824,37 @@ document.addEventListener("pointerlockchange", () => {
   if (document.pointerLockElement !== canvas && state === "playing" && !isTouch) pauseGame();
 });
 
+// ── fullscreen ─────────────────────────────────────────────────
+const fsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-fs]"));
+const fsSupported = Boolean(document.fullscreenEnabled);
+
+function syncFullscreen() {
+  const on = Boolean(document.fullscreenElement);
+  for (const btn of fsButtons) {
+    btn.textContent = on ? "exit fullscreen" : "fullscreen";
+    btn.classList.toggle("is-on", on);
+    btn.hidden = !fsSupported;
+  }
+}
+
+async function toggleFullscreen() {
+  if (!fsSupported) return;
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+  } catch {
+    /* iPhone Safari has no element fullscreen; the button just does nothing */
+  }
+  syncFullscreen();
+}
+
+for (const btn of fsButtons) btn.addEventListener("click", () => void toggleFullscreen());
+document.addEventListener("fullscreenchange", syncFullscreen);
+syncFullscreen();
+
 function setupTouch() {
   const moveStick = $("stickMove");
   const moveNub = $("stickMoveNub");
-  const lookStick = $("stickLook");
-  const lookNub = $("stickLookNub");
 
   let moveId: number | null = null;
   let lookId: number | null = null;
@@ -866,28 +893,45 @@ function setupTouch() {
   moveStick.addEventListener("pointerup", endMove);
   moveStick.addEventListener("pointercancel", endMove);
 
-  lookStick.addEventListener("pointerdown", (e) => {
-    lookId = e.pointerId;
-    lookStick.setPointerCapture(e.pointerId);
-    lookLast = { x: e.clientX, y: e.clientY };
-  });
-  lookStick.addEventListener("pointermove", (e) => {
-    if (e.pointerId !== lookId) return;
-    const dx = e.clientX - lookLast.x;
-    const dy = e.clientY - lookLast.y;
-    lookLast = { x: e.clientX, y: e.clientY };
-    player.look(dx * 0.006, dy * 0.006);
-    const len = Math.min(Math.hypot(dx, dy), 26);
-    lookNub.style.transform = `translate(${(dx / (Math.hypot(dx, dy) || 1)) * len}px, ${(dy / (Math.hypot(dx, dy) || 1)) * len}px)`;
-    window.setTimeout(() => (lookNub.style.transform = ""), 90);
-  });
-  const endLook = (e: PointerEvent) => {
-    if (e.pointerId !== lookId) return;
-    lookId = null;
-    lookNub.style.transform = "";
+  // Aim with the whole finger: drag anywhere that is not a control. The left
+  // thumb keeps the stick, everything else on screen turns the head.
+  const noLook = "button, input, textarea, select, form, a, .stick, .tbtn, .touch__buttons, .mapwrap, .chat";
+  const canLook = (target: EventTarget | null) => {
+    if (state !== "playing" || chat.isOpen) return false;
+    const el = target as Element | null;
+    return !el?.closest?.(noLook);
   };
-  lookStick.addEventListener("pointerup", endLook);
-  lookStick.addEventListener("pointercancel", endLook);
+
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType === "mouse" || lookId !== null) return;
+      if (!canLook(e.target)) return;
+      lookId = e.pointerId;
+      lookLast = { x: e.clientX, y: e.clientY };
+    },
+    { passive: true }
+  );
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      if (e.pointerId !== lookId) return;
+      if (state !== "playing" || chat.isOpen) {
+        lookId = null;
+        return;
+      }
+      const dx = e.clientX - lookLast.x;
+      const dy = e.clientY - lookLast.y;
+      lookLast = { x: e.clientX, y: e.clientY };
+      player.look(dx * 0.0052, dy * 0.0052);
+    },
+    { passive: true }
+  );
+  const endLook = (e: PointerEvent) => {
+    if (e.pointerId === lookId) lookId = null;
+  };
+  window.addEventListener("pointerup", endLook);
+  window.addEventListener("pointercancel", endLook);
 
   document.querySelectorAll<HTMLButtonElement>(".tbtn").forEach((btn) => {
     const action = btn.dataset.action;
