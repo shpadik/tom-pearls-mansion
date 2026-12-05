@@ -21,6 +21,25 @@ players at.
 Touch controls appear automatically on phones and tablets: the left thumb walks, and dragging
 anywhere else on the screen aims the torch.
 
+A PS5 DualSense (or any other standard-mapped controller) works without setup — press a button
+on the pad and it is picked up automatically. The title screen shows a "controller ready" chip
+when one is connected.
+
+| Pad | Action |
+| --- | --- |
+| Left stick / D-pad | move |
+| Right stick | look |
+| `✕` Cross | use / confirm |
+| `R2` or `R1` | run |
+| `L1` (hold) | crouch |
+| `○` Circle | toggle crouch |
+| Options | pause / resume |
+| Touchpad or Share | chat |
+
+The game shows `✕` instead of `E` in the interaction prompt while a pad is connected, and
+losing mouse pointer lock does not pause a pad player. Rumble fires when Tom Pearl catches you
+and when you swing the plunger (browsers that support `vibrationActuator`).
+
 ## Co-op
 
 Pick **Enter the mansion** to play alone, or enter a 4-letter room code to join friends. Whoever

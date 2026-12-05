@@ -11,6 +11,7 @@ import { Lobby } from "./lobby";
 import { RemotePlayers, tintFor } from "./remotes";
 import { ChatPanel } from "./chat";
 import { Minimap } from "./minimap";
+import { PadInput } from "./gamepad";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const isTouch = window.matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
@@ -106,6 +107,20 @@ let usePressed = false;
 let touchMove = { x: 0, y: 0 };
 let touchSprint = false;
 let touchCrouch = false;
+
+// console pad (PS5 DualSense and friends) — polled every frame in the loop
+const pad = new PadInput();
+let lastPadConnected = false;
+let lastPadName = "";
+let promptKey = "E";
+
+function syncPromptKey(padOn: boolean) {
+  const next = padOn ? "✕" : "E";
+  if (next === promptKey) return;
+  promptKey = next;
+  const kbd = $("prompt").querySelector("kbd");
+  if (kbd) kbd.textContent = next;
+}
 
 // ── title camera: the mansion from the drive ───────────────────
 const lobby = new Lobby();
@@ -410,6 +425,7 @@ function nearestAction(): Action | null {
         updateCarry();
         if (net.connected && !net.isHost) net.sendEvent("stun");
         else pearl?.stun(4.2);
+        pad.rumble(0.8, 0.5, 240);
         tomSays("stun", 2800);
         audio.noise({ duration: 0.22, gain: 1.1, freq: 300, q: 0.7, sweepTo: 90, reverb: 1, echo: 0.5 });
         noise(player.pos.x, player.pos.z, 30);
@@ -639,11 +655,7 @@ async function startGame(room?: { code: string; name: string }) {
   if (isTouch) {
     $("touch").classList.remove("hidden");
   } else {
-    try {
-      canvas.requestPointerLock?.();
-    } catch {
-      /* headless and some browsers refuse the lock; keyboard still works */
-    }
+    lockMouse();
   }
   // audio initialises behind the first frame; sound is never a gate
   void audio
@@ -670,6 +682,7 @@ function caught() {
   $("caught").classList.remove("hidden");
   const lines = CAUGHT_COPY[act];
   $("caughtCopy").textContent = lines[Math.floor(Math.random() * lines.length)];
+  pad.rumble(1, 0.65, 520);
   clip("holy", 1.6);
   clip("aidengurr", 0.9);
   player.flashlight.intensity = 0;
@@ -720,6 +733,9 @@ function toTitle() {
 function pauseGame() {
   if (state !== "playing") return;
   state = "paused";
+  $("pauseCopy").textContent = pad.recentlyUsed
+    ? "Press ✕ or Options to go back in."
+    : "Click resume to lock the mouse again.";
   $("pause").classList.remove("hidden");
   document.exitPointerLock?.();
   if (isTouch) $("touch").classList.add("hidden");
@@ -730,13 +746,7 @@ function resumeGame() {
   state = "playing";
   $("pause").classList.add("hidden");
   if (isTouch) $("touch").classList.remove("hidden");
-  else {
-    try {
-      canvas.requestPointerLock?.();
-    } catch {
-      /* ignore */
-    }
-  }
+  else lockMouse();
 }
 
 function openChat() {
@@ -751,12 +761,19 @@ function openChat() {
 
 function closeChat() {
   chat.close();
-  if (state === "playing" && !isTouch) {
-    try {
-      canvas.requestPointerLock?.();
-    } catch {
-      /* ignore */
+  if (state === "playing") lockMouse();
+}
+
+/** Pointer lock is for mouse look only; pads and touch screens skip it. */
+function lockMouse() {
+  if (isTouch || pad.recentlyUsed) return;
+  try {
+    const request = canvas.requestPointerLock?.() as unknown;
+    if (request && typeof (request as Promise<void>).catch === "function") {
+      void (request as Promise<void>).catch(() => undefined);
     }
+  } catch {
+    /* headless and some browsers refuse the lock; keyboard still works */
   }
 }
 
@@ -810,7 +827,7 @@ window.addEventListener("keyup", (e) => keys.delete(e.code));
 window.addEventListener("blur", () => keys.clear());
 
 canvas.addEventListener("click", () => {
-  if (state === "playing" && !isTouch) canvas.requestPointerLock?.();
+  if (state === "playing") lockMouse();
 });
 
 document.addEventListener("mousemove", (e) => {
@@ -821,7 +838,9 @@ document.addEventListener("mousemove", (e) => {
 
 document.addEventListener("pointerlockchange", () => {
   if (chat.isOpen) return; // chat releases the mouse on purpose
-  if (document.pointerLockElement !== canvas && state === "playing" && !isTouch) pauseGame();
+  // a pad plays without the mouse, so losing the lock must not pause it
+  if (document.pointerLockElement !== canvas && state === "playing" && !isTouch && !pad.recentlyUsed)
+    pauseGame();
 });
 
 // ── fullscreen ─────────────────────────────────────────────────
@@ -1063,6 +1082,39 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   engineSeconds += dt;
 
+  const padFrame = pad.read(dt);
+  if (padFrame.connected !== lastPadConnected || pad.name !== lastPadName) {
+    const justConnected = padFrame.connected && !lastPadConnected;
+    lastPadConnected = padFrame.connected;
+    lastPadName = pad.name;
+    syncPromptKey(padFrame.connected);
+    const status = document.getElementById("padStatus");
+    if (status) {
+      status.hidden = !padFrame.connected;
+      status.innerHTML = padFrame.connected ? `<kbd>${pad.label}</kbd> ${pad.name} ready` : "";
+    }
+    if (justConnected && state === "playing") say(`${pad.name} connected.`, 2200);
+  }
+
+  // Pad menu controls. Cross in game is handled by the interaction prompt below.
+  if (padFrame.pause) {
+    if (chat.isOpen) closeChat();
+    else if (state === "playing") pauseGame();
+    else if (state === "paused") resumeGame();
+  }
+  if (padFrame.chat && state === "playing") {
+    if (chat.isOpen) closeChat();
+    else openChat();
+  }
+  if (padFrame.use && !chat.isOpen) {
+    if (state === "title" || state === "caught" || state === "escaped") void startGame();
+    else if (state === "paused") resumeGame();
+  }
+
+  if (state === "playing" && !chat.isOpen) {
+    if (padFrame.lookX !== 0 || padFrame.lookY !== 0) player.look(padFrame.lookX, padFrame.lookY);
+  }
+
   if (state === "title") {
     titleCamera(dt);
     if (pearl) pearl.object3d.visible = true;
@@ -1071,10 +1123,29 @@ function frame() {
   if (state === "playing") {
     runSeconds += dt;
 
-    const forward = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - touchMove.y;
-    const right = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0) + touchMove.x;
-    const sprint = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint;
-    const crouch = keys.has("KeyC") || keys.has("ControlLeft") || touchCrouch;
+    const padForward = chat.isOpen ? 0 : padFrame.forward;
+    const padRight = chat.isOpen ? 0 : padFrame.right;
+    const padSprint = !chat.isOpen && padFrame.sprint;
+    const padCrouch = !chat.isOpen && padFrame.crouch;
+
+    const forward = THREE.MathUtils.clamp(
+      (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) -
+        (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) -
+        touchMove.y +
+        padForward,
+      -1,
+      1
+    );
+    const right = THREE.MathUtils.clamp(
+      (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) -
+        (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0) +
+        touchMove.x +
+        padRight,
+      -1,
+      1
+    );
+    const sprint = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint || padSprint;
+    const crouch = keys.has("KeyC") || keys.has("ControlLeft") || touchCrouch || padCrouch;
 
     player.update(dt, { forward, right, sprint, crouch, lookX: 0, lookY: 0 }, mansion);
 
@@ -1138,7 +1209,7 @@ function frame() {
     // one proximity search per frame: reuse its label for the prompt, and only
     // search again after using something because that changes the world
     let action = nearestAction();
-    if (usePressed) {
+    if (usePressed || (!chat.isOpen && padFrame.use)) {
       usePressed = false;
       action?.run();
       action = nearestAction();

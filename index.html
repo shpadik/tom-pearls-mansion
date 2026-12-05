@@ -84,6 +84,7 @@
             <span><kbd>Enter</kbd> chat</span>
             <span><kbd>Esc</kbd> pause</span>
             <span><kbd>F</kbd> fullscreen</span>
+            <span id="padStatus" hidden><kbd>pad</kbd> controller ready</span>
           </div>
           <p class="credit">Built for friends. Not affiliated with anyone.</p>
         </footer>
@@ -168,7 +169,7 @@
       <section class="screen screen--pause hidden" id="pause">
         <div class="pause__inner">
           <h2 class="pause__title">Paused</h2>
-          <p class="pause__copy">Click resume to lock the mouse again.</p>
+          <p class="pause__copy" id="pauseCopy">Click resume to lock the mouse again.</p>
           <button class="btn btn--primary" id="resumeBtn" type="button">Resume</button>
           <button class="btn btn--quiet" id="quitBtn" type="button">Leave the mansion</button>
         </div>
